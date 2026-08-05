@@ -51,6 +51,19 @@ power_meter.pictures = {
 	shift = { 0, 0 },
 }
 
+-- The inherited small-electric-pole prototype defines one wire connection
+-- point per picture direction, so with direction_count = 1 above we must
+-- also cut connection_points down to a single entry or the game rejects the
+-- prototype ("Count of wire positions doesn't match the count of pictures").
+-- The offset below points at the copper stud drawn near the base of the
+-- meter's art; nudge it here if the wire doesn't line up visually in-game.
+power_meter.connection_points = {
+	{
+		wire = { copper = { 0, 0.46 } },
+		shadow = { copper = { 0, 0.46 } },
+	},
+}
+
 -- This is a probe, not a real supply point: it should never wirelessly power
 -- nearby machines or auto-link to other poles. The player must deliberately
 -- run a copper wire to it, same as connecting two poles by hand.

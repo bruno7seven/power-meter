@@ -1,4 +1,13 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.1.2
+Date: 05. 08. 2026
+  Bugfixes:
+    - Fixed load-time crash: 'Count of wire positions doesn't match the count of pictures of
+      the pole.' Setting pictures.direction_count = 1 in 0.1.1 left the inherited
+      small-electric-pole connection_points table sized for that pole's original direction
+      count, so the two no longer matched. connection_points is now explicitly overridden
+      to a single entry, positioned at the copper stud near the base of the meter art.
+---------------------------------------------------------------------------------------------------
 Version: 0.1.1
 Date: 05. 08. 2026
   Bugfixes:
