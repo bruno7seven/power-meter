@@ -1,0 +1,12 @@
+{
+  "name": "power-meter",
+  "version": "0.1.0",
+  "title": "Power Meter",
+  "author": "bruno77",
+  "factorio_version": "2.0",
+  "dependencies": [
+    "base >= 2.0",
+    "flib >= 0.16.3"
+  ],
+  "description": "A small analog-style meter you wire to a power pole with copper wire. Reports current power production and maximum possible power production (in megawatts) to a red/green circuit network, on user-selectable signals."
+}

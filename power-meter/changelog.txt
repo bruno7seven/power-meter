@@ -1,0 +1,25 @@
+---------------------------------------------------------------------------------------------------
+Version: 0.1.0
+Date: 05. 08. 2026
+  Major Features:
+    - Initial release.
+    - Added the Power Meter: a small analog-dial entity you wire to a power pole with copper
+      wire to tap into its electric network, and to a red/green circuit network to broadcast
+      that network's power statistics.
+    - Broadcasts current power production on signal-P (default) and maximum possible power
+      production on signal-M (default), both in megawatts (MW) as whole numbers.
+    - In-game GUI with choose-elem-button signal pickers lets the player change either signal
+      per Power Meter; selections are preserved through copy/paste and blueprints.
+    - Power Meter is built from two paired entities occupying the same tile: a real
+      electric-pole entity (for copper-wire connection and access to electric network
+      statistics) and a hidden constant-combinator entity (for writing circuit output signals),
+      created and destroyed together automatically.
+    - Maximum production is estimated by scanning the electric network for generators, solar
+      panels, burner generators, and accumulators, and summing their rated output; see
+      README for caveats (solar panels are counted at full-sun rating, fuel availability is
+      not considered).
+    - Recipe is unlocked by the vanilla Circuit network technology, alongside Power Switches
+      and Programmable Speakers.
+    - Added "power-meter-update-interval-ticks" runtime setting controlling how often (in
+      ticks) each Power Meter rescans its network and rebroadcasts signals. Default 60.
+    - Added "power-meter-dev-mode" startup setting for testing.

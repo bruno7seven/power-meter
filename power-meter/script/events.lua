@@ -1,0 +1,309 @@
+-- ── Constants ─────────────────────────────────────────────────────────────────
+
+local DEFAULT_SIGNAL_P = { type = "virtual", name = "signal-P" }
+local DEFAULT_SIGNAL_M = { type = "virtual", name = "signal-M" }
+
+-- Entity types whose electric energy source contributes to the "maximum
+-- possible power production" (signal-M) figure for a network. Accumulators
+-- are included because their discharge limit is part of the peak power the
+-- network could momentarily deliver, even though they aren't a primary
+-- generator.
+local PRODUCER_TYPES = { "generator", "solar-panel", "burner-generator", "accumulator" }
+
+-- ── Pairing: create/destroy the hidden output combinator alongside the pole ──
+
+local function signal_ids_equal(a, b)
+	if a == nil or b == nil then return a == b end
+	return a.type == b.type and a.name == b.name
+end
+
+local function create_paired_output(pole, tags)
+	local output = pole.surface.create_entity({
+		name = "power-meter-output",
+		position = pole.position,
+		force = pole.force,
+		raise_built = false,
+	})
+	if not output then
+		log("[power-meter] Failed to create paired power-meter-output entity at " ..
+			serpent and serpent.line(pole.position) or "")
+		return nil
+	end
+	output.destructible = false
+	output.minable = false
+
+	local signal_p = DEFAULT_SIGNAL_P
+	local signal_m = DEFAULT_SIGNAL_M
+	if tags then
+		if tags.power_meter_signal_p ~= nil then
+			signal_p = tags.power_meter_signal_p == false and nil or tags.power_meter_signal_p
+		end
+		if tags.power_meter_signal_m ~= nil then
+			signal_m = tags.power_meter_signal_m == false and nil or tags.power_meter_signal_m
+		end
+	end
+
+	storage.power_meters[pole.unit_number] = {
+		pole = pole,
+		output = output,
+		signal_p = signal_p,
+		signal_m = signal_m,
+		cached_capacity_watts = 0,
+		last_capacity_scan_tick = -math.huge,
+	}
+	storage.power_meter_outputs[output.unit_number] = pole.unit_number
+
+	return output
+end
+
+local function register_entity(entity, tags)
+	if not entity or not entity.valid then return end
+	if entity.name ~= "power-meter" then return end
+	if storage.power_meters[entity.unit_number] then return end
+	create_paired_output(entity, tags)
+end
+
+local function unregister_by_pole_unit_number(unit_number)
+	local data = storage.power_meters[unit_number]
+	if not data then return end
+	if data.output and data.output.valid then
+		storage.power_meter_outputs[data.output.unit_number] = nil
+		data.output.destroy()
+	end
+	storage.power_meters[unit_number] = nil
+end
+
+local function get_tags_from_event(event)
+	if event.tags then
+		return {
+			power_meter_signal_p = event.tags.power_meter_signal_p,
+			power_meter_signal_m = event.tags.power_meter_signal_m,
+		}
+	end
+	return nil
+end
+
+script.on_event(defines.events.on_built_entity, function(event)
+	register_entity(event.entity, get_tags_from_event(event))
+end)
+script.on_event(defines.events.on_robot_built_entity, function(event)
+	register_entity(event.entity, get_tags_from_event(event))
+end)
+script.on_event(defines.events.script_raised_built, function(event)
+	register_entity(event.entity, get_tags_from_event(event))
+end)
+script.on_event(defines.events.on_entity_cloned, function(event)
+	if not (event.destination and event.destination.valid) then return end
+	if event.destination.name ~= "power-meter" then return end
+	local source_data = event.source and storage.power_meters[event.source.unit_number]
+	register_entity(event.destination, nil)
+	if source_data then
+		local dest_data = storage.power_meters[event.destination.unit_number]
+		if dest_data then
+			dest_data.signal_p = source_data.signal_p
+			dest_data.signal_m = source_data.signal_m
+		end
+	end
+end)
+
+script.on_event(defines.events.on_entity_settings_pasted, function(event)
+	if event.destination.name ~= "power-meter" then return end
+	local source_data = storage.power_meters[event.source.unit_number]
+	local dest_data = storage.power_meters[event.destination.unit_number]
+	if source_data and dest_data then
+		dest_data.signal_p = source_data.signal_p
+		dest_data.signal_m = source_data.signal_m
+	end
+end)
+
+local function cleanup(entity)
+	if not (entity and entity.valid and entity.unit_number) then return end
+	if entity.name == "power-meter" then
+		unregister_by_pole_unit_number(entity.unit_number)
+	end
+end
+
+script.on_event(defines.events.on_entity_died, function(event) cleanup(event.entity) end)
+script.on_event(defines.events.on_robot_pre_mined, function(event) cleanup(event.entity) end)
+script.on_event(defines.events.on_pre_player_mined_item, function(event) cleanup(event.entity) end)
+script.on_event(defines.events.script_raised_destroy, function(event) cleanup(event.entity) end)
+
+-- ── Blueprints: persist the chosen P/M signals as entity tags ────────────────
+
+script.on_event(defines.events.on_player_setup_blueprint, function(event)
+	local player = game.get_player(event.player_index)
+	if not player then return end
+
+	local blueprint = player.blueprint_to_setup
+	if not blueprint or not blueprint.valid_for_read then
+		blueprint = player.cursor_stack
+	end
+	if not blueprint or not blueprint.valid_for_read then return end
+
+	local mapping = event.mapping.get()
+	for blueprint_index, entity in pairs(mapping) do
+		if entity.valid and entity.name == "power-meter" then
+			local data = storage.power_meters[entity.unit_number]
+			if data then
+				blueprint.set_blueprint_entity_tag(blueprint_index, "power_meter_signal_p", data.signal_p or false)
+				blueprint.set_blueprint_entity_tag(blueprint_index, "power_meter_signal_m", data.signal_m or false)
+			end
+		end
+	end
+end)
+
+-- ── Reading the electric network ─────────────────────────────────────────────
+
+-- Sums the "output" (production) side of the pole's electric network flow
+-- statistics and converts it to watts. get_flow_count() values are
+-- normalised per-tick for electric networks, so we scale by 60 ticks/second.
+local function compute_production_watts(pole)
+	local ok, stats = pcall(function() return pole.electric_network_statistics end)
+	if not ok or not stats then return 0 end
+
+	local total = 0
+	for name, _ in pairs(stats.output_counts) do
+		local ok2, flow = pcall(function()
+			return stats.get_flow_count({
+				name = name,
+				precision_index = defines.flow_precision_index.one_second,
+				count = false,
+				category = "output",
+			})
+		end)
+		if ok2 and flow then
+			total = total + flow
+		end
+	end
+	return total * 60
+end
+
+-- Scans the pole's electric network for generators, solar panels, burner
+-- generators, and accumulators, summing each one's rated output_flow_limit
+-- to estimate the network's maximum possible power production. This is a
+-- theoretical ceiling (e.g. solar panels are counted at their full-sun
+-- rating regardless of time of day) rather than a live, weather/time-aware
+-- figure - see README for details and caveats.
+local function compute_capacity_watts(pole)
+	local network_id = pole.electric_network_id
+	if not network_id then return 0 end
+
+	local total = 0
+	local entities = pole.surface.find_entities_filtered({ type = PRODUCER_TYPES })
+	for _, e in pairs(entities) do
+		if e.valid and e.electric_network_id == network_id then
+			local ok, esp = pcall(function() return e.prototype.electric_energy_source_prototype end)
+			if ok and esp and esp.output_flow_limit then
+				total = total + esp.output_flow_limit
+			end
+		end
+	end
+	return total
+end
+
+-- ── Writing the output combinator's signals ──────────────────────────────────
+
+local function set_output_signals(output_entity, entries)
+	local behavior = output_entity.get_control_behavior()
+	if not behavior then return end
+
+	local ok = pcall(function()
+		if behavior.sections_count == 0 then
+			behavior.add_section()
+		end
+		local section = behavior.get_section(1)
+		local slot = 1
+		for _, entry in ipairs(entries) do
+			section.set_slot(slot, { value = entry.signal, min = entry.count })
+			slot = slot + 1
+		end
+		-- Clear any leftover slots from a previous update (e.g. the player
+		-- just cleared one of the two signal pickers).
+		local filters_count = section.filters_count or 0
+		for i = slot, filters_count do
+			section.clear_slot(i)
+		end
+	end)
+
+	if not ok then
+		log("[power-meter] Failed to write output signals - the combinator control behaviour API may have changed.")
+	end
+end
+
+-- ── Per-interval update ───────────────────────────────────────────────────────
+
+local function update_power_meter(unit_number, data)
+	local pole = data.pole
+	if not (pole and pole.valid) then
+		storage.power_meters[unit_number] = nil
+		return
+	end
+	if not (data.output and data.output.valid) then
+		unregister_by_pole_unit_number(unit_number)
+		return
+	end
+
+	local connected = pole.electric_network_id ~= nil
+	local production_mw = 0
+	local capacity_mw = 0
+
+	if connected then
+		production_mw = math.floor(compute_production_watts(pole) / 1000000 + 0.5)
+
+		-- Re-scanning every producer on the surface every tick would be
+		-- expensive, so the capacity figure is cached and only refreshed
+		-- once per update interval (same cadence as this function itself),
+		-- which is already the case here since update_power_meter only runs
+		-- on the configured interval. Recompute every time we're called.
+		data.cached_capacity_watts = compute_capacity_watts(pole)
+		capacity_mw = math.floor(data.cached_capacity_watts / 1000000 + 0.5)
+	end
+
+	local entries = {}
+	if data.signal_p then
+		table.insert(entries, { signal = data.signal_p, count = production_mw })
+	end
+	if data.signal_m then
+		table.insert(entries, { signal = data.signal_m, count = capacity_mw })
+	end
+
+	set_output_signals(data.output, entries)
+
+	data.last_production_mw = production_mw
+	data.last_capacity_mw = capacity_mw
+	data.last_connected = connected
+end
+
+local function get_update_interval()
+	local setting = settings.global["power-meter-update-interval-ticks"]
+	return (setting and setting.value) or 60
+end
+
+local function register_tick_handler()
+	script.on_nth_tick(get_update_interval(), function()
+		for unit_number, data in pairs(storage.power_meters) do
+			update_power_meter(unit_number, data)
+		end
+	end)
+end
+
+script.on_event(defines.events.on_runtime_mod_setting_changed, function(event)
+	if event.setting == "power-meter-update-interval-ticks" then
+		script.on_nth_tick(nil)
+		register_tick_handler()
+	end
+end)
+
+-- Factorio only allows one script.on_init and one script.on_load handler
+-- per mod, so control.lua owns both and calls this to (re)register our
+-- on_nth_tick handler, rather than this file registering its own.
+power_meter_register_tick_handler = register_tick_handler
+
+-- Exposed so script/gui.lua can force an immediate refresh after the player
+-- changes a signal picker, rather than waiting for the next interval.
+function power_meter_force_update(unit_number)
+	local data = storage.power_meters[unit_number]
+	if data then
+		update_power_meter(unit_number, data)
+	end
+end
