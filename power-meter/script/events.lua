@@ -192,9 +192,18 @@ local function compute_capacity_watts(pole)
 	local entities = pole.surface.find_entities_filtered({ type = PRODUCER_TYPES })
 	for _, e in pairs(entities) do
 		if e.valid and e.electric_network_id == network_id then
-			local ok, esp = pcall(function() return e.prototype.electric_energy_source_prototype end)
-			if ok and esp and esp.output_flow_limit then
-				total = total + esp.output_flow_limit
+			-- LuaElectricEnergySourcePrototype exposes the flow limit via a
+			-- get_output_flow_limit() method (optionally accounting for the
+			-- entity's quality), not a plain field - indexing it directly as
+			-- esp.output_flow_limit raises "doesn't contain key" instead of
+			-- returning nil, so the whole lookup is wrapped in one pcall.
+			local ok, limit = pcall(function()
+				local esp = e.prototype.electric_energy_source_prototype
+				if not esp then return nil end
+				return esp.get_output_flow_limit(e.quality)
+			end)
+			if ok and limit then
+				total = total + limit
 			end
 		end
 	end

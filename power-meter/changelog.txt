@@ -1,4 +1,13 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.1.3
+Date: 05. 08. 2026
+  Bugfixes:
+    - Fixed runtime crash on the periodic update: 'LuaElectricEnergySourcePrototype doesn't
+      contain key output_flow_limit.' The flow limit is exposed via the get_output_flow_limit()
+      method (which also accounts for entity quality), not a plain field - indexing it as a
+      field raises a hard error rather than returning nil. compute_capacity_watts() now calls
+      esp.get_output_flow_limit(e.quality) inside a pcall.
+---------------------------------------------------------------------------------------------------
 Version: 0.1.2
 Date: 05. 08. 2026
   Bugfixes:
