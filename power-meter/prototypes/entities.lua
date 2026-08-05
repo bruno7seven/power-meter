@@ -38,10 +38,15 @@ power_meter.selection_box = { { -0.4, -0.4 }, { 0.4, 0.4 } }
 -- tuned to render at roughly one tile across in-world, similar in footprint
 -- to a Decider Combinator. Adjust `scale` here if it looks too big/small
 -- once placed in-game.
+-- ElectricPole's `pictures` field is a RotatedSprite, which requires
+-- direction_count even when there's only one frame (our meter is round and
+-- looks identical from every rotation, so direction_count = 1 reuses the
+-- same frame for all directions).
 power_meter.pictures = {
 	filename = "__power-meter__/graphics/entities/power-meter.png",
 	width = 320,
 	height = 320,
+	direction_count = 1,
 	scale = 0.125,
 	shift = { 0, 0 },
 }

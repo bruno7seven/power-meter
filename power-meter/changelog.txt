@@ -1,4 +1,16 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.1.1
+Date: 05. 08. 2026
+  Bugfixes:
+    - Fixed load-time crash: 'Key "direction_count" not found in property tree at
+      ROOT.electric-pole.power-meter.pictures'. ElectricPole's pictures field is a
+      RotatedSprite, which requires direction_count even for a single, non-rotating frame.
+      Added direction_count = 1.
+  Info:
+    - Added 140x140 thumbnail.png alongside info.json for the mod portal listing.
+    - Distribution zip filenames now use dotted version numbers (e.g. power-meter_0.1.1.zip)
+      instead of underscores, matching mod portal convention.
+---------------------------------------------------------------------------------------------------
 Version: 0.1.0
 Date: 05. 08. 2026
   Major Features:
