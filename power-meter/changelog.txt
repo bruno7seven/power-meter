@@ -1,4 +1,24 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.1.5
+Date: 05. 08. 2026
+  Bugfixes:
+    - Fixed the recurring "Failed to write output signals: Can't specify non zero request with
+      non trivial item filter condition" error, which meant neither P nor M ever actually
+      reached the circuit network even after 0.1.4. A SignalFilter with a non-zero min must
+      specify a concrete quality; leaving it unset defaults to an "any quality" condition,
+      which the game rejects outright for non-zero values. Signals written to the hidden
+      combinator now explicitly set quality = "normal" (this is a confirmed, reported
+      Factorio 2.0 behaviour, not mod-specific).
+    - Fixed maximum production (signal-M) being reported far too low (e.g. 15 MW on a network
+      with 108000 MW of real capacity). get_max_energy_production() does not appear to
+      account for solar panels' rated output the way it does for generators/burner
+      generators, so solar panels were contributing ~nothing to the total. Solar panels
+      (like accumulators) are genuinely flow-capped by their own energy source, so they now
+      use get_output_flow_limit() again - it was only generators/burner generators (which
+      aren't flow-capped that way) that produced the earlier astronomical/overflowed number.
+      Generators/burner generators now try get_max_energy_production() first and fall back to
+      the older get_max_power_output() if that returns nothing.
+---------------------------------------------------------------------------------------------------
 Version: 0.1.4
 Date: 05. 08. 2026
   Bugfixes:

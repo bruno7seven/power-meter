@@ -201,19 +201,25 @@ local function compute_capacity_watts(pole)
 	for _, e in pairs(entities) do
 		if e.valid and e.electric_network_id == network_id then
 			local ok, watts = pcall(function()
-				if e.type == "accumulator" then
-					-- Accumulators don't have a "max production" rating -
-					-- their relevant limit is how fast they can discharge.
+				if e.type == "accumulator" or e.type == "solar-panel" then
+					-- Both of these are genuinely flow-capped by their own
+					-- energy source (an accumulator's charge/discharge rate,
+					-- a solar panel's rated output), so this reflects their
+					-- real maximum.
 					local esp = e.prototype.electric_energy_source_prototype
 					if not esp then return nil end
 					return esp.get_output_flow_limit(e.quality)
 				else
-					-- get_max_energy_production() is the purpose-built API
-					-- for "how much can this entity produce", and doesn't
-					-- suffer from the "unlimited" sentinel values that
-					-- get_output_flow_limit() can return for entities that
-					-- don't actually cap their own flow.
-					return e.prototype.get_max_energy_production(e.quality)
+					-- Generators/burner generators aren't flow-capped by
+					-- their energy source in the same way (their real
+					-- ceiling comes from fuel/steam input), so
+					-- get_output_flow_limit() reports an effectively
+					-- unlimited sentinel for them. get_max_energy_production
+					-- (falling back to the older, type-specific
+					-- get_max_power_output) is the correct rating here.
+					local prod = e.prototype.get_max_energy_production(e.quality)
+					if prod and prod > 0 then return prod end
+					return e.prototype.get_max_power_output(e.quality)
 				end
 			end)
 			if ok and watts and watts > 0 and watts <= MAX_SANE_PRODUCER_WATTS then
@@ -248,7 +254,18 @@ local function set_output_signals(output_entity, entries)
 		local section = behavior.get_section(1)
 		local slot = 1
 		for _, entry in ipairs(entries) do
-			section.set_slot(slot, { value = entry.signal, min = clamp_to_signal_range(entry.count) })
+			-- A SignalFilter with a non-zero min must specify a concrete
+			-- quality - leaving it unset defaults to an "any quality"
+			-- condition, which the game rejects for non-zero values with
+			-- "Can't specify non zero request with non trivial item filter
+			-- condition." Virtual signals and fluids don't really have a
+			-- quality, but the field still needs a definite value.
+			local value = {
+				type = entry.signal.type,
+				name = entry.signal.name,
+				quality = entry.signal.quality or "normal",
+			}
+			section.set_slot(slot, { value = value, min = clamp_to_signal_range(entry.count) })
 			slot = slot + 1
 		end
 		-- Clear any leftover slots from a previous update (e.g. the player
