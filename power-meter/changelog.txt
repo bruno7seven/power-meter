@@ -1,4 +1,27 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.1.6
+Date: 05. 08. 2026
+  Bugfixes:
+    - Fixed maximum production still being wildly undercounted for generators/burner
+      generators (e.g. 12 MW against a real 108000 MW steam turbine grid). The
+      get_max_energy_production() and get_max_power_output() fallback attempts were both
+      inside a single pcall, so if the first one *errored* outright for the "generator" type
+      (rather than returning nil) the fallback never got a chance to run at all. Each attempt
+      is now wrapped in its own pcall.
+    - Likely fix for circuit wire connections not actually reaching the hidden output
+      combinator (nothing showing on the network, GUI persistently reporting "Not connected
+      to a circuit network" despite a wire visibly running to the meter). The pole and its
+      hidden combinator previously had fully overlapping selection boxes on the same tile,
+      which is ambiguous for the game to resolve a click against - it's possible wire drags
+      aimed at the meter were resolving to the pole (which has no circuit connector at all)
+      instead of the hidden combinator. The hidden combinator's selection box and circuit
+      wire connector are now explicitly offset to a small zone to the right of the dial,
+      visually marked with a red/green terminal nub, so the two entities have distinct,
+      non-overlapping click areas.
+  Changes:
+    - Entity art now shows a small red/green wire terminal nub on the right edge, marking
+      where circuit wire actually needs to be connected.
+---------------------------------------------------------------------------------------------------
 Version: 0.1.5
 Date: 05. 08. 2026
   Bugfixes:

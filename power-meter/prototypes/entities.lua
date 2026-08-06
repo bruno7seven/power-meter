@@ -109,10 +109,27 @@ power_meter_output.flags = {
 	"hide-alt-info",
 }
 power_meter_output.minable = nil
-power_meter_output.selection_box = { { -0.4, -0.4 }, { 0.4, 0.4 } }
+
+-- Positioned as a small zone to the right of the meter face, deliberately
+-- NOT overlapping the pole's selection_box above. Two fully-overlapping
+-- selectable entities on one tile is ambiguous for the game to resolve, so
+-- instead: click the round dial to select/mine the pole, click just to its
+-- right to reach the hidden combinator's wire connector.
+power_meter_output.selection_box = { { 0.45, -0.15 }, { 0.75, 0.15 } }
 -- Lowest priority so it never wins general entity selection over the pole
--- (see power_meter.selection_priority above).
+-- (see power_meter.selection_priority above) - kept as a second line of
+-- defense even with non-overlapping selection boxes.
 power_meter_output.selection_priority = 0
+
+-- Explicitly place the circuit wire connector at that same offset (one
+-- entry per inherited picture direction) instead of leaving it at whatever
+-- position the original, much larger constant-combinator sprite used.
+power_meter_output.circuit_wire_connection_points = {
+	{ wire = { red = { 0.6, 0 }, green = { 0.6, 0 } }, shadow = { red = { 0.6, 0 }, green = { 0.6, 0 } } },
+	{ wire = { red = { 0.6, 0 }, green = { 0.6, 0 } }, shadow = { red = { 0.6, 0 }, green = { 0.6, 0 } } },
+	{ wire = { red = { 0.6, 0 }, green = { 0.6, 0 } }, shadow = { red = { 0.6, 0 }, green = { 0.6, 0 } } },
+	{ wire = { red = { 0.6, 0 }, green = { 0.6, 0 } }, shadow = { red = { 0.6, 0 }, green = { 0.6, 0 } } },
+}
 
 -- Hide the combinator body and status LED - we only want its red/green wire
 -- connector nubs to be visible, so the round meter art isn't obscured by a
