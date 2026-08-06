@@ -1,4 +1,25 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.1.7
+Date: 06. 08. 2026
+  Bugfixes:
+    - Fixed maximum production (signal-M) reading 0 in every case, including trivial
+      single-generator and solar-only test networks. All three producer-rating calls
+      (get_output_flow_limit, get_max_energy_production, get_max_power_output) were being
+      passed the entity's quality explicitly; this API has a documented, reported failure
+      mode ("Invalid QualityID") in Factorio 2.0, and since each call sat behind one pcall, a
+      bad argument silently zeroed out every producer rather than raising a visible error.
+      These calls are now made with no quality argument (defaulting to normal quality).
+      Accounting for quality-boosted producers may be revisited in a future version.
+  Changes:
+    - The capacity scan no longer searches the entire surface. It was previously unbounded,
+      meaning a single Power Meter on a small test network would still scan every matching
+      entity on the whole explored map, including entities on completely unrelated networks -
+      on a large base this can mean tens of thousands of entities re-scanned every interval.
+      The scan is now bounded to a square area around the Power Meter, radius controlled by
+      the new "power-meter-capacity-scan-radius" setting (default 500 tiles). Increase it if
+      your network's generators are spread further out than that and being undercounted;
+      decrease it for better performance on very large, dense bases.
+---------------------------------------------------------------------------------------------------
 Version: 0.1.6
 Date: 05. 08. 2026
   Bugfixes:

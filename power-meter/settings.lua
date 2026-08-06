@@ -15,4 +15,13 @@ data:extend({
 		maximum_value = 3600,
 		order = "b",
 	},
+	{
+		type = "int-setting",
+		name = "power-meter-capacity-scan-radius",
+		setting_type = "runtime-global",
+		default_value = 500,
+		minimum_value = 50,
+		maximum_value = 5000,
+		order = "c",
+	},
 })

@@ -186,18 +186,39 @@ end
 -- signed 32-bit range of a circuit signal and break the write below.
 local MAX_SANE_PRODUCER_WATTS = 1e14
 
--- Scans the pole's electric network for generators, solar panels, burner
--- generators, and accumulators, summing each one's rated maximum output to
--- estimate the network's maximum possible power production. This is a
--- theoretical ceiling (e.g. solar panels are counted at their full-sun
+local function get_scan_radius()
+	local setting = settings.global["power-meter-capacity-scan-radius"]
+	return (setting and setting.value) or 500
+end
+
+-- Scans the electric network around the pole for generators, solar panels,
+-- burner generators, and accumulators, summing each one's rated maximum
+-- output to estimate the network's maximum possible power production. This
+-- is a theoretical ceiling (e.g. solar panels are counted at their full-sun
 -- rating regardless of time of day) rather than a live, weather/time-aware
 -- figure - see README for details and caveats.
+--
+-- The search is bounded to a square area around the pole (radius set by the
+-- "power-meter-capacity-scan-radius" setting) rather than the whole surface.
+-- Without that bound, this would scan every matching entity on the entire
+-- explored map - including ones on completely unrelated networks - which on
+-- a large base can mean tens of thousands of entities re-scanned every
+-- interval for a single meter. A very spread-out network (poles chained
+-- further apart than the radius) may be undercounted; increase the setting
+-- if that happens.
 local function compute_capacity_watts(pole)
 	local network_id = pole.electric_network_id
 	if not network_id then return 0 end
 
+	local radius = get_scan_radius()
+	local pos = pole.position
+	local area = {
+		{ pos.x - radius, pos.y - radius },
+		{ pos.x + radius, pos.y + radius },
+	}
+
 	local total = 0
-	local entities = pole.surface.find_entities_filtered({ type = PRODUCER_TYPES })
+	local entities = pole.surface.find_entities_filtered({ type = PRODUCER_TYPES, area = area })
 	for _, e in pairs(entities) do
 		if e.valid and e.electric_network_id == network_id then
 			local ok, watts = pcall(function()
@@ -205,10 +226,15 @@ local function compute_capacity_watts(pole)
 					-- Both of these are genuinely flow-capped by their own
 					-- energy source (an accumulator's charge/discharge rate,
 					-- a solar panel's rated output), so this reflects their
-					-- real maximum.
+					-- real maximum. Deliberately called with no quality
+					-- argument (defaults to normal) - passing e.quality
+					-- explicitly has been unreliable (Invalid QualityID
+					-- errors reported against this same API in 2.0), and
+					-- since the whole call is behind one pcall, a bad
+					-- argument here would silently zero out every producer.
 					local esp = e.prototype.electric_energy_source_prototype
 					if not esp then return nil end
-					return esp.get_output_flow_limit(e.quality)
+					return esp.get_output_flow_limit()
 				else
 					-- Generators/burner generators aren't flow-capped by
 					-- their energy source in the same way (their real
@@ -216,10 +242,14 @@ local function compute_capacity_watts(pole)
 					-- get_output_flow_limit() reports an effectively
 					-- unlimited sentinel for them. get_max_energy_production
 					-- (falling back to the older, type-specific
-					-- get_max_power_output) is the correct rating here.
-					local prod = e.prototype.get_max_energy_production(e.quality)
-					if prod and prod > 0 then return prod end
-					return e.prototype.get_max_power_output(e.quality)
+					-- get_max_power_output) is the correct rating here. The
+					-- two attempts are pcall'd independently so a hard error
+					-- in the first doesn't prevent trying the second.
+					local ok1, prod = pcall(function() return e.prototype.get_max_energy_production() end)
+					if ok1 and prod and prod > 0 then return prod end
+					local ok2, output = pcall(function() return e.prototype.get_max_power_output() end)
+					if ok2 then return output end
+					return nil
 				end
 			end)
 			if ok and watts and watts > 0 and watts <= MAX_SANE_PRODUCER_WATTS then
