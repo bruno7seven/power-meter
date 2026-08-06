@@ -31,16 +31,15 @@ Under the hood, a Power Meter is actually two paired entities occupying the same
 
 - Solar panels are counted at their full, full-sun rating regardless of the time of day or pollution - it's a theoretical ceiling, not a live "what the sun is giving you right now" number.
 - It reflects installed capacity, not fuel availability - a coal-starved power plant still counts its steam engines/turbines at full rated output.
-- Update frequency (and therefore how often this scan runs) is controlled by the **Update interval (ticks)** mod setting, default once per second (60 ticks). Increase it if you have a very large base and notice performance issues.
+- Current production (signal-P) is refreshed on the **Update interval (ticks)** mod setting, default once per second (60 ticks). The capacity scan is more expensive (it walks every generator/solar panel/etc. on the surface), so it's decoupled from that setting and only re-runs once every 10 seconds, reusing a cached value in between.
 
 ## Known limitations / things worth testing
 
-This is a `0.1.0` release. A few areas are new, best-effort engineering that would benefit from in-game testing and, likely, a follow-up point release or two (much like Analytical Combinator's early versions):
+A few areas are newer, best-effort engineering that may still need tuning:
 
-- The exact visual scale/position of the meter sprite and its copper-wire attachment point may need tuning once seen in-game.
-- The circuit-network signal-writing call (`LuaConstantCombinatorControlBehavior` sections API) is wrapped defensively and logs a message if it fails rather than crashing, but hasn't been confirmed against a live game yet.
+- The exact visual scale/position of the meter sprite and its copper-wire attachment point may need adjusting once seen in-game.
 - The red/green wire connector nubs on the hidden helper entity use their inherited default position, which may not sit perfectly flush against the round meter art.
-- If you ever see two separate entities highlighted when hovering the same tile, that's the paired pole + hidden combinator - let the mod author know and we can look at tightening that up.
+- If you ever see two separate entities highlighted when hovering the same tile, that's the paired pole + hidden combinator - let the mod author know and we can look at tightening that up further.
 
 ## Signals
 

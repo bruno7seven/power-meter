@@ -157,6 +157,8 @@ end)
 -- Sums the "output" (production) side of the pole's electric network flow
 -- statistics and converts it to watts. get_flow_count() values are
 -- normalised per-tick for electric networks, so we scale by 60 ticks/second.
+-- Note: defines.flow_precision_index has no "one_second" member - the finest
+-- granularity available is five_seconds.
 local function compute_production_watts(pole)
 	local ok, stats = pcall(function() return pole.electric_network_statistics end)
 	if not ok or not stats then return 0 end
@@ -166,7 +168,7 @@ local function compute_production_watts(pole)
 		local ok2, flow = pcall(function()
 			return stats.get_flow_count({
 				name = name,
-				precision_index = defines.flow_precision_index.one_second,
+				precision_index = defines.flow_precision_index.five_seconds,
 				count = false,
 				category = "output",
 			})
@@ -178,9 +180,15 @@ local function compute_production_watts(pole)
 	return total * 60
 end
 
+-- A sanity ceiling (100 TW) for any single producer's contribution to the
+-- capacity estimate. Guards against a prototype reporting an unset/
+-- "unlimited" sentinel value, which would otherwise blow well past the
+-- signed 32-bit range of a circuit signal and break the write below.
+local MAX_SANE_PRODUCER_WATTS = 1e14
+
 -- Scans the pole's electric network for generators, solar panels, burner
--- generators, and accumulators, summing each one's rated output_flow_limit
--- to estimate the network's maximum possible power production. This is a
+-- generators, and accumulators, summing each one's rated maximum output to
+-- estimate the network's maximum possible power production. This is a
 -- theoretical ceiling (e.g. solar panels are counted at their full-sun
 -- rating regardless of time of day) rather than a live, weather/time-aware
 -- figure - see README for details and caveats.
@@ -192,18 +200,24 @@ local function compute_capacity_watts(pole)
 	local entities = pole.surface.find_entities_filtered({ type = PRODUCER_TYPES })
 	for _, e in pairs(entities) do
 		if e.valid and e.electric_network_id == network_id then
-			-- LuaElectricEnergySourcePrototype exposes the flow limit via a
-			-- get_output_flow_limit() method (optionally accounting for the
-			-- entity's quality), not a plain field - indexing it directly as
-			-- esp.output_flow_limit raises "doesn't contain key" instead of
-			-- returning nil, so the whole lookup is wrapped in one pcall.
-			local ok, limit = pcall(function()
-				local esp = e.prototype.electric_energy_source_prototype
-				if not esp then return nil end
-				return esp.get_output_flow_limit(e.quality)
+			local ok, watts = pcall(function()
+				if e.type == "accumulator" then
+					-- Accumulators don't have a "max production" rating -
+					-- their relevant limit is how fast they can discharge.
+					local esp = e.prototype.electric_energy_source_prototype
+					if not esp then return nil end
+					return esp.get_output_flow_limit(e.quality)
+				else
+					-- get_max_energy_production() is the purpose-built API
+					-- for "how much can this entity produce", and doesn't
+					-- suffer from the "unlimited" sentinel values that
+					-- get_output_flow_limit() can return for entities that
+					-- don't actually cap their own flow.
+					return e.prototype.get_max_energy_production(e.quality)
+				end
 			end)
-			if ok and limit then
-				total = total + limit
+			if ok and watts and watts > 0 and watts <= MAX_SANE_PRODUCER_WATTS then
+				total = total + watts
 			end
 		end
 	end
@@ -212,18 +226,29 @@ end
 
 -- ── Writing the output combinator's signals ──────────────────────────────────
 
+-- Circuit signal values are signed 32-bit integers. Clamp defensively so a
+-- runaway calculation can never overflow into a nonsense (e.g. negative)
+-- signal value or make the LogisticFilter write below fail outright.
+local INT32_MAX = 2147483647
+
+local function clamp_to_signal_range(value)
+	if value > INT32_MAX then return INT32_MAX end
+	if value < -INT32_MAX then return -INT32_MAX end
+	return value
+end
+
 local function set_output_signals(output_entity, entries)
 	local behavior = output_entity.get_control_behavior()
 	if not behavior then return end
 
-	local ok = pcall(function()
+	local ok, err = pcall(function()
 		if behavior.sections_count == 0 then
 			behavior.add_section()
 		end
 		local section = behavior.get_section(1)
 		local slot = 1
 		for _, entry in ipairs(entries) do
-			section.set_slot(slot, { value = entry.signal, min = entry.count })
+			section.set_slot(slot, { value = entry.signal, min = clamp_to_signal_range(entry.count) })
 			slot = slot + 1
 		end
 		-- Clear any leftover slots from a previous update (e.g. the player
@@ -235,11 +260,15 @@ local function set_output_signals(output_entity, entries)
 	end)
 
 	if not ok then
-		log("[power-meter] Failed to write output signals - the combinator control behaviour API may have changed.")
+		log("[power-meter] Failed to write output signals: " .. tostring(err))
 	end
 end
 
 -- ── Per-interval update ───────────────────────────────────────────────────────
+
+-- How often the (expensive, whole-surface) capacity scan is allowed to
+-- re-run, independent of the P-signal update interval setting.
+local CAPACITY_SCAN_INTERVAL_TICKS = 600
 
 local function update_power_meter(unit_number, data)
 	local pole = data.pole
@@ -259,12 +288,15 @@ local function update_power_meter(unit_number, data)
 	if connected then
 		production_mw = math.floor(compute_production_watts(pole) / 1000000 + 0.5)
 
-		-- Re-scanning every producer on the surface every tick would be
-		-- expensive, so the capacity figure is cached and only refreshed
-		-- once per update interval (same cadence as this function itself),
-		-- which is already the case here since update_power_meter only runs
-		-- on the configured interval. Recompute every time we're called.
-		data.cached_capacity_watts = compute_capacity_watts(pole)
+		-- The capacity scan walks every generator/solar-panel/etc. on the
+		-- whole surface, which is far more expensive than reading flow
+		-- statistics. It's decoupled from the P-signal update cadence and
+		-- only re-runs every CAPACITY_SCAN_INTERVAL_TICKS (10s by default),
+		-- reusing the cached value in between.
+		if game.tick - data.last_capacity_scan_tick >= CAPACITY_SCAN_INTERVAL_TICKS then
+			data.cached_capacity_watts = compute_capacity_watts(pole)
+			data.last_capacity_scan_tick = game.tick
+		end
 		capacity_mw = math.floor(data.cached_capacity_watts / 1000000 + 0.5)
 	end
 

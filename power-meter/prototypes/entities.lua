@@ -73,6 +73,14 @@ power_meter.maximum_wire_distance = 9
 power_meter.minable = { mining_time = 0.2, result = "power-meter" }
 power_meter.max_health = 50
 
+-- The pole and its hidden paired combinator (below) occupy the same tile.
+-- Give the pole a much higher selection priority so ordinary clicks -
+-- mining, opening its GUI, etc. - always resolve to it rather than the
+-- hidden entity. Wire connector nubs are hit-tested separately from general
+-- entity selection, so this doesn't affect the ability to drag circuit
+-- wires onto the hidden combinator's connectors.
+power_meter.selection_priority = 100
+
 data:extend({ power_meter })
 
 -- ── 2. The hidden circuit-output helper ──────────────────────────────────────
@@ -102,6 +110,9 @@ power_meter_output.flags = {
 }
 power_meter_output.minable = nil
 power_meter_output.selection_box = { { -0.4, -0.4 }, { 0.4, 0.4 } }
+-- Lowest priority so it never wins general entity selection over the pole
+-- (see power_meter.selection_priority above).
+power_meter_output.selection_priority = 0
 
 -- Hide the combinator body and status LED - we only want its red/green wire
 -- connector nubs to be visible, so the round meter art isn't obscured by a

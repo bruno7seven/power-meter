@@ -1,4 +1,33 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.1.4
+Date: 05. 08. 2026
+  Bugfixes:
+    - Fixed current-production (signal-P) always reading 0. defines.flow_precision_index has
+      no "one_second" entry (five_seconds is the finest available), so every get_flow_count()
+      call was silently erroring and being swallowed by its pcall.
+    - Fixed maximum-production (signal-M) reporting an astronomically large/negative number,
+      and the recurring "Failed to write output signals" log spam once a meter was wired to a
+      real network. get_output_flow_limit() returns an effectively-unlimited sentinel value
+      for generators/solar panels/burner generators (it's only meaningful for accumulators),
+      so summing it produced a number far outside a circuit signal's 32-bit range, which then
+      made the write to the hidden combinator fail every interval. Capacity is now computed
+      via the purpose-built get_max_energy_production() for generators/solar/burner
+      generators, get_output_flow_limit() is used only for accumulators, and both the
+      per-producer figure and the final written signal are clamped to a sane range as a
+      safety net.
+    - set_output_signals() now logs the actual underlying error message instead of a generic
+      string, to make any future write failures easier to diagnose.
+    - Fixed the Power Meter pole not being mineable by right-click. The hidden paired
+      combinator occupies the same tile and was winning entity selection over the pole for
+      ordinary clicks. Added an explicit selection_priority (pole: 100, hidden combinator: 0)
+      so normal clicks/mining always resolve to the pole; wire connector nubs are hit-tested
+      separately and are unaffected.
+  Changes:
+    - The capacity scan (which walks every generator/solar panel/etc. on the surface and is
+      far more expensive than reading flow statistics) is now decoupled from the P-signal
+      update interval setting and only re-runs once every 600 ticks (10 seconds), reusing a
+      cached value in between, to reduce the performance impact on large bases.
+---------------------------------------------------------------------------------------------------
 Version: 0.1.3
 Date: 05. 08. 2026
   Bugfixes:
