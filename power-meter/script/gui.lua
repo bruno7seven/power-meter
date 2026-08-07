@@ -186,6 +186,28 @@ local function build_gui(player, pole, data)
 				style = "info_label",
 			}).style.single_line = false
 		end
+		local sw = dbg.switch_debug
+		if sw then
+			local sw_text = string.format(
+				"Switch debug: %d power switch(es) found, %d readable, %d merged",
+				sw.switches_found, sw.switches_readable, sw.switches_merged
+			)
+			content.add({ type = "label", caption = sw_text, style = "info_label" }).style.single_line = false
+			if sw.error then
+				content.add({
+					type = "label",
+					caption = "Switch scan error: " .. sw.error,
+					style = "info_label",
+				}).style.single_line = false
+			end
+			if sw.first_switch_info then
+				content.add({
+					type = "label",
+					caption = "First switch: " .. sw.first_switch_info,
+					style = "info_label",
+				}).style.single_line = false
+			end
+		end
 	end
 end
 

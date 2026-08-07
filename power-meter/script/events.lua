@@ -217,17 +217,20 @@ end
 -- that's actually merged into the same electric network as the pole.
 local function find_merged_sub_network_ids(surface, starting_id)
 	local known = { [starting_id] = true }
+	local dbg = { switches_found = 0, switches_readable = 0, switches_merged = 0, first_switch_info = nil }
+
 	-- Unlike the producer scan, this is NOT area-bound: power switches are
 	-- comparatively rare (a handful on even a very large base, versus
 	-- potentially thousands of generators), so scanning the whole surface
-	-- for them is cheap. This matters because a switch merging the meter's
-	-- local sub-network with the rest of the grid could be much further
-	-- away than the producer scan radius - e.g. wired at a central bus with
-	-- individual power plants (and their switches) spread out beyond it.
+	-- for them is cheap.
 	local ok, switches = pcall(function()
 		return surface.find_entities_filtered({ type = "power-switch" })
 	end)
-	if not ok then return known end
+	if not ok then
+		dbg.error = tostring(switches)
+		return known, dbg
+	end
+	dbg.switches_found = #switches
 
 	-- Repeat until a full pass adds nothing new, so switches are picked up
 	-- regardless of the order find_entities_filtered happens to return them
@@ -245,20 +248,32 @@ local function find_merged_sub_network_ids(surface, starting_id)
 				end)
 				local left_id = ok1 and left and left.network_id
 				local right_id = ok2 and right and right.network_id
+
+				if dbg.first_switch_info == nil then
+					dbg.first_switch_info = string.format(
+						"ok1=%s left=%s left_id=%s | ok2=%s right=%s right_id=%s",
+						tostring(ok1), tostring(left), tostring(left_id),
+						tostring(ok2), tostring(right), tostring(right_id)
+					)
+				end
+
 				if left_id and left_id ~= 0 and right_id and right_id ~= 0 then
+					dbg.switches_readable = dbg.switches_readable + 1
 					if known[left_id] and not known[right_id] then
 						known[right_id] = true
 						added_any = true
+						dbg.switches_merged = dbg.switches_merged + 1
 					elseif known[right_id] and not known[left_id] then
 						known[left_id] = true
 						added_any = true
+						dbg.switches_merged = dbg.switches_merged + 1
 					end
 				end
 			end
 		end
 		if not added_any then break end
 	end
-	return known
+	return known, dbg
 end
 
 -- Scans the electric network around the pole for generators, solar panels,
@@ -291,9 +306,10 @@ local function compute_capacity_watts(pole)
 		}
 	end
 
-	local network_ids = find_merged_sub_network_ids(pole.surface, network_id)
+	local network_ids, switch_debug = find_merged_sub_network_ids(pole.surface, network_id)
 	debug.sub_networks = 0
 	for _ in pairs(network_ids) do debug.sub_networks = debug.sub_networks + 1 end
+	debug.switch_debug = switch_debug
 
 	local total = 0
 	local entities = pole.surface.find_entities_filtered(producer_filter)
