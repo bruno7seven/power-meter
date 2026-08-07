@@ -20,8 +20,8 @@ data:extend({
 		name = "power-meter-capacity-scan-radius",
 		setting_type = "runtime-global",
 		default_value = 500,
-		minimum_value = 50,
-		maximum_value = 5000,
+		minimum_value = 0,
+		maximum_value = 50000,
 		order = "c",
 	},
 })

@@ -1,4 +1,27 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.1.10
+Date: 06. 08. 2026
+  Bugfixes:
+    - Fixed maximum production reading 0 despite the debug line showing producers being found
+      and successfully "contributed" (e.g. 34/34 solar panels on the solar-only network).
+      get_max_energy_production()/get_max_power_output()/get_output_flow_limit() return
+      Joules per TICK, the same per-tick convention already handled (via a x60 scale) for
+      current production's get_flow_count() - this scaling had not been applied to the
+      capacity calculation, so every total was ~60x too small and rounded down to 0 MW.
+  Changes:
+    - Power switches are now searched for across the whole surface rather than within the
+      capacity scan radius. They're comparatively rare (a handful even on a very large base,
+      versus potentially thousands of generators), so this is cheap, and it matters because a
+      switch merging the meter's local sub-network with the rest of the grid can be much
+      further away than the producer scan radius - e.g. a meter wired at a central bus with
+      individual switch-connected power plants spread out beyond it, which is exactly the
+      real-world use case this mod is for (dynamically enabling/disabling power plants via
+      their switches based on circuit-network demand signals).
+    - Raised the "power-meter-capacity-scan-radius" setting's maximum from 5000 to 50000
+      tiles, and 0 now means "no distance limit, search the whole surface" as an explicit
+      opt-in for bases where plants are spread further than any reasonable fixed radius.
+    - Clarified the setting's description further given the above.
+---------------------------------------------------------------------------------------------------
 Version: 0.1.9
 Date: 06. 08. 2026
   Bugfixes:

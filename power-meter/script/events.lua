@@ -215,10 +215,17 @@ end
 -- generators sitting in a different, switch-connected sub-network. This
 -- walks power switches within the scan area to find every sub-network ID
 -- that's actually merged into the same electric network as the pole.
-local function find_merged_sub_network_ids(surface, area, starting_id)
+local function find_merged_sub_network_ids(surface, starting_id)
 	local known = { [starting_id] = true }
+	-- Unlike the producer scan, this is NOT area-bound: power switches are
+	-- comparatively rare (a handful on even a very large base, versus
+	-- potentially thousands of generators), so scanning the whole surface
+	-- for them is cheap. This matters because a switch merging the meter's
+	-- local sub-network with the rest of the grid could be much further
+	-- away than the producer scan radius - e.g. wired at a central bus with
+	-- individual power plants (and their switches) spread out beyond it.
 	local ok, switches = pcall(function()
-		return surface.find_entities_filtered({ type = "power-switch", area = area })
+		return surface.find_entities_filtered({ type = "power-switch" })
 	end)
 	if not ok then return known end
 
@@ -276,17 +283,20 @@ local function compute_capacity_watts(pole)
 
 	local radius = get_scan_radius()
 	local pos = pole.position
-	local area = {
-		{ pos.x - radius, pos.y - radius },
-		{ pos.x + radius, pos.y + radius },
-	}
+	local producer_filter = { type = PRODUCER_TYPES }
+	if radius > 0 then
+		producer_filter.area = {
+			{ pos.x - radius, pos.y - radius },
+			{ pos.x + radius, pos.y + radius },
+		}
+	end
 
-	local network_ids = find_merged_sub_network_ids(pole.surface, area, network_id)
+	local network_ids = find_merged_sub_network_ids(pole.surface, network_id)
 	debug.sub_networks = 0
 	for _ in pairs(network_ids) do debug.sub_networks = debug.sub_networks + 1 end
 
 	local total = 0
-	local entities = pole.surface.find_entities_filtered({ type = PRODUCER_TYPES, area = area })
+	local entities = pole.surface.find_entities_filtered(producer_filter)
 	debug.in_range = #entities
 	for _, e in pairs(entities) do
 		if e.valid and network_ids[e.electric_network_id] then
@@ -336,7 +346,13 @@ local function compute_capacity_watts(pole)
 			end
 		end
 	end
-	return total, debug
+	-- Like get_flow_count() (used for current production), these per-entity
+	-- rating methods return Joules per TICK, not Watts - confirmed by the
+	-- debug output: 34 solar panels rated ~2 MW combined were "contributing"
+	-- successfully but the total still rounded down to 0 MW, consistent
+	-- with the raw values being ~60x too small. Scale to Watts here, once,
+	-- after summing (equivalent to scaling each contribution individually).
+	return total * 60, debug
 end
 
 -- ── Writing the output combinator's signals ──────────────────────────────────
