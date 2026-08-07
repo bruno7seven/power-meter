@@ -1,4 +1,30 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.1.9
+Date: 06. 08. 2026
+  Bugfixes:
+    - Fixed maximum production reading 0 on any network using power switches (confirmed via
+      debug output: 0 producers matched the pole's network despite thousands being in range).
+      LuaEntity::electric_network_id only identifies an entity's local electric SUB-network -
+      one continuous run of copper wire - not the broader electric NETWORK that flow
+      statistics (used for current production) aggregate across, which power switches can
+      merge from several sub-networks. Comparing against a single ID could only ever see
+      generators in the meter's own immediate segment. The capacity scan now walks power
+      switches within the scan area to find every sub-network ID actually merged into the
+      same electric network as the pole, and matches producers against any of them.
+    - Fixed solar panels contributing nothing to maximum production even when correctly
+      matched to the network. Debug output showed get_output_flow_limit() returning ~1.8e308
+      (an "unlimited" sentinel, not a real cap) for solar panels, not just generators as
+      previously assumed - it turns out to only be meaningful for accumulators. Solar panels
+      now use get_max_energy_production()/get_max_power_output(), the same path already
+      confirmed working for generators.
+    - Likely fix for the Power Meter GUI persistently showing "Not connected to a circuit
+      network" even when a live connection was confirmed (signal-P reaching the wire). The
+      defines.wire_connector_id name used to check the hidden combinator's connection status
+      was probably wrong; the check now tries a few plausible candidate names defensively.
+  Changes:
+    - The debug line added in 0.1.8 now also reports how many sub-networks were found merged
+      into the pole's electric network.
+---------------------------------------------------------------------------------------------------
 Version: 0.1.8
 Date: 06. 08. 2026
   Changes:

@@ -206,6 +206,69 @@ end
 -- interval for a single meter. A very spread-out network (poles chained
 -- further apart than the radius) may be undercounted; increase the setting
 -- if that happens.
+-- Factorio distinguishes an "electric sub-network" (one continuous run of
+-- copper wire) from the broader "electric network" (multiple sub-networks
+-- stitched together by power switches). LuaEntity::electric_network_id only
+-- identifies an entity's local sub-network, but flow statistics (used for
+-- current production) aggregate across the whole merged network. So on any
+-- base using power switches, comparing electric_network_id alone misses
+-- generators sitting in a different, switch-connected sub-network. This
+-- walks power switches within the scan area to find every sub-network ID
+-- that's actually merged into the same electric network as the pole.
+local function find_merged_sub_network_ids(surface, area, starting_id)
+	local known = { [starting_id] = true }
+	local ok, switches = pcall(function()
+		return surface.find_entities_filtered({ type = "power-switch", area = area })
+	end)
+	if not ok then return known end
+
+	-- Repeat until a full pass adds nothing new, so switches are picked up
+	-- regardless of the order find_entities_filtered happens to return them
+	-- in (a chain of several switches may need more than one pass to fully
+	-- propagate). Bounded to guard against a pathological number of passes.
+	for _ = 1, 10 do
+		local added_any = false
+		for _, sw in pairs(switches) do
+			if sw.valid then
+				local ok1, left = pcall(function()
+					return sw.get_wire_connector(defines.wire_connector_id.power_switch_left, false)
+				end)
+				local ok2, right = pcall(function()
+					return sw.get_wire_connector(defines.wire_connector_id.power_switch_right, false)
+				end)
+				local left_id = ok1 and left and left.network_id
+				local right_id = ok2 and right and right.network_id
+				if left_id and left_id ~= 0 and right_id and right_id ~= 0 then
+					if known[left_id] and not known[right_id] then
+						known[right_id] = true
+						added_any = true
+					elseif known[right_id] and not known[left_id] then
+						known[left_id] = true
+						added_any = true
+					end
+				end
+			end
+		end
+		if not added_any then break end
+	end
+	return known
+end
+
+-- Scans the electric network around the pole for generators, solar panels,
+-- burner generators, and accumulators, summing each one's rated maximum
+-- output to estimate the network's maximum possible power production. This
+-- is a theoretical ceiling (e.g. solar panels are counted at their full-sun
+-- rating regardless of time of day) rather than a live, weather/time-aware
+-- figure - see README for details and caveats.
+--
+-- The search is bounded to a square area around the pole (radius set by the
+-- "power-meter-capacity-scan-radius" setting) rather than the whole surface.
+-- Without that bound, this would scan every matching entity on the entire
+-- explored map - including ones on completely unrelated networks - which on
+-- a large base can mean tens of thousands of entities re-scanned every
+-- interval for a single meter. A very spread-out network (poles chained, or
+-- linked via power switches, further apart than the radius) may be
+-- undercounted; increase the setting if that happens.
 local function compute_capacity_watts(pole)
 	local network_id = pole.electric_network_id
 	local debug = { network_id = network_id, in_range = 0, on_network = 0, contributed = 0, errored = 0 }
@@ -218,36 +281,40 @@ local function compute_capacity_watts(pole)
 		{ pos.x + radius, pos.y + radius },
 	}
 
+	local network_ids = find_merged_sub_network_ids(pole.surface, area, network_id)
+	debug.sub_networks = 0
+	for _ in pairs(network_ids) do debug.sub_networks = debug.sub_networks + 1 end
+
 	local total = 0
 	local entities = pole.surface.find_entities_filtered({ type = PRODUCER_TYPES, area = area })
 	debug.in_range = #entities
 	for _, e in pairs(entities) do
-		if e.valid and e.electric_network_id == network_id then
+		if e.valid and network_ids[e.electric_network_id] then
 			debug.on_network = debug.on_network + 1
 			local ok, watts = pcall(function()
-				if e.type == "accumulator" or e.type == "solar-panel" then
-					-- Both of these are genuinely flow-capped by their own
-					-- energy source (an accumulator's charge/discharge rate,
-					-- a solar panel's rated output), so this reflects their
-					-- real maximum. Deliberately called with no quality
-					-- argument (defaults to normal) - passing e.quality
-					-- explicitly has been unreliable (Invalid QualityID
-					-- errors reported against this same API in 2.0), and
-					-- since the whole call is behind one pcall, a bad
-					-- argument here would silently zero out every producer.
+				if e.type == "accumulator" then
+					-- An accumulator's charge/discharge rate is a genuine,
+					-- finite flow limit. Deliberately called with no
+					-- quality argument (defaults to normal) - passing
+					-- e.quality explicitly has been unreliable (Invalid
+					-- QualityID errors reported against this same API in
+					-- 2.0), and since the whole call is behind one pcall, a
+					-- bad argument here would silently zero out every
+					-- producer.
 					local esp = e.prototype.electric_energy_source_prototype
 					if not esp then return nil end
 					return esp.get_output_flow_limit()
 				else
-					-- Generators/burner generators aren't flow-capped by
-					-- their energy source in the same way (their real
-					-- ceiling comes from fuel/steam input), so
-					-- get_output_flow_limit() reports an effectively
-					-- unlimited sentinel for them. get_max_energy_production
-					-- (falling back to the older, type-specific
-					-- get_max_power_output) is the correct rating here. The
-					-- two attempts are pcall'd independently so a hard error
-					-- in the first doesn't prevent trying the second.
+					-- Solar panels, generators, and burner generators are
+					-- NOT meaningfully flow-capped by their energy source -
+					-- get_output_flow_limit() was found to return an
+					-- effectively unlimited sentinel (~1.8e308) for solar
+					-- panels too, not just generators. get_max_energy_
+					-- production (falling back to the older, generator-
+					-- specific get_max_power_output) is the correct rating
+					-- for all three. The two attempts are pcall'd
+					-- independently so a hard error in the first doesn't
+					-- prevent trying the second.
 					local ok1, prod = pcall(function() return e.prototype.get_max_energy_production() end)
 					if ok1 and prod and prod > 0 then return prod end
 					local ok2, output = pcall(function() return e.prototype.get_max_power_output() end)

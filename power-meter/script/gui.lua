@@ -105,12 +105,24 @@ local function build_gui(player, pole, data)
 	local red_network = nil
 	local green_network = nil
 	if data.output and data.output.valid then
-		-- Constant combinators have a single circuit interface (they only
-		-- ever broadcast, never read), so unlike decider/arithmetic
-		-- combinators there's no separate input/output wire_connector_id -
-		-- both wire colours share one connector each.
-		red_network = data.output.get_circuit_network(defines.wire_connector_id.circuit_red)
-		green_network = data.output.get_circuit_network(defines.wire_connector_id.circuit_green)
+		-- get_circuit_network()'s exact defines.wire_connector_id name for a
+		-- constant combinator's single (broadcast-only) connector hasn't
+		-- been confirmed - "circuit_red"/"circuit_green" turned out not to
+		-- work even though the connection itself is live (P does reach the
+		-- wire), so a couple of plausible candidates are tried defensively
+		-- and the first one that returns a real network wins.
+		local function try_network(candidates)
+			for _, id_name in ipairs(candidates) do
+				local id = defines.wire_connector_id[id_name]
+				if id then
+					local ok, network = pcall(function() return data.output.get_circuit_network(id) end)
+					if ok and network then return network end
+				end
+			end
+			return nil
+		end
+		red_network = try_network({ "circuit_red", "combinator_output_red", "combinator_input_red" })
+		green_network = try_network({ "circuit_green", "combinator_output_green", "combinator_input_green" })
 	end
 	content.add({
 		type = "label",
@@ -162,8 +174,8 @@ local function build_gui(player, pole, data)
 			dbg_text = "Debug: pole has no electric_network_id"
 		else
 			dbg_text = string.format(
-				"Debug: network_id=%s, %d producer(s) in scan radius, %d on this network, %d contributed, %d errored/skipped",
-				tostring(dbg.network_id), dbg.in_range, dbg.on_network, dbg.contributed, dbg.errored
+				"Debug: network_id=%s, %d sub-network(s) merged, %d producer(s) in scan radius, %d on this network, %d contributed, %d errored/skipped",
+				tostring(dbg.network_id), dbg.sub_networks or 1, dbg.in_range, dbg.on_network, dbg.contributed, dbg.errored
 			)
 		end
 		content.add({ type = "label", caption = dbg_text, style = "info_label" }).style.single_line = false
