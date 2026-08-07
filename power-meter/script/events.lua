@@ -208,7 +208,8 @@ end
 -- if that happens.
 local function compute_capacity_watts(pole)
 	local network_id = pole.electric_network_id
-	if not network_id then return 0 end
+	local debug = { network_id = network_id, in_range = 0, on_network = 0, contributed = 0, errored = 0 }
+	if not network_id then return 0, debug end
 
 	local radius = get_scan_radius()
 	local pos = pole.position
@@ -219,8 +220,10 @@ local function compute_capacity_watts(pole)
 
 	local total = 0
 	local entities = pole.surface.find_entities_filtered({ type = PRODUCER_TYPES, area = area })
+	debug.in_range = #entities
 	for _, e in pairs(entities) do
 		if e.valid and e.electric_network_id == network_id then
+			debug.on_network = debug.on_network + 1
 			local ok, watts = pcall(function()
 				if e.type == "accumulator" or e.type == "solar-panel" then
 					-- Both of these are genuinely flow-capped by their own
@@ -254,10 +257,19 @@ local function compute_capacity_watts(pole)
 			end)
 			if ok and watts and watts > 0 and watts <= MAX_SANE_PRODUCER_WATTS then
 				total = total + watts
+				debug.contributed = debug.contributed + 1
+			else
+				debug.errored = debug.errored + 1
+				if debug.first_error == nil then
+					debug.first_error = string.format(
+						"%s: ok=%s watts=%s",
+						e.name, tostring(ok), tostring(watts)
+					)
+				end
 			end
 		end
 	end
-	return total
+	return total, debug
 end
 
 -- ── Writing the output combinator's signals ──────────────────────────────────
@@ -341,7 +353,7 @@ local function update_power_meter(unit_number, data)
 		-- only re-runs every CAPACITY_SCAN_INTERVAL_TICKS (10s by default),
 		-- reusing the cached value in between.
 		if game.tick - data.last_capacity_scan_tick >= CAPACITY_SCAN_INTERVAL_TICKS then
-			data.cached_capacity_watts = compute_capacity_watts(pole)
+			data.cached_capacity_watts, data.capacity_debug = compute_capacity_watts(pole)
 			data.last_capacity_scan_tick = game.tick
 		end
 		capacity_mw = math.floor(data.cached_capacity_watts / 1000000 + 0.5)
@@ -392,6 +404,17 @@ power_meter_register_tick_handler = register_tick_handler
 function power_meter_force_update(unit_number)
 	local data = storage.power_meters[unit_number]
 	if data then
+		update_power_meter(unit_number, data)
+	end
+end
+
+-- Like the above, but also bypasses the capacity scan's throttle so the
+-- Power Meter GUI can show fresh diagnostics the moment it's opened, rather
+-- than a value that's up to CAPACITY_SCAN_INTERVAL_TICKS old.
+function power_meter_force_full_update(unit_number)
+	local data = storage.power_meters[unit_number]
+	if data then
+		data.last_capacity_scan_tick = -math.huge
 		update_power_meter(unit_number, data)
 	end
 end

@@ -150,6 +150,31 @@ local function build_gui(player, pole, data)
 		caption = "Values are reported in megawatts (MW). Clear a picker to stop sending that signal.",
 		style = "info_label",
 	}).style.single_line = false
+
+	-- Temporary diagnostics for the maximum-production scan, to help track
+	-- down why it may be reading 0 on some networks. Safe to remove once
+	-- that's confirmed working reliably.
+	local dbg = data.capacity_debug
+	if dbg then
+		content.add({ type = "line" })
+		local dbg_text
+		if not dbg.network_id then
+			dbg_text = "Debug: pole has no electric_network_id"
+		else
+			dbg_text = string.format(
+				"Debug: network_id=%s, %d producer(s) in scan radius, %d on this network, %d contributed, %d errored/skipped",
+				tostring(dbg.network_id), dbg.in_range, dbg.on_network, dbg.contributed, dbg.errored
+			)
+		end
+		content.add({ type = "label", caption = dbg_text, style = "info_label" }).style.single_line = false
+		if dbg.first_error then
+			content.add({
+				type = "label",
+				caption = "First skipped entity: " .. dbg.first_error,
+				style = "info_label",
+			}).style.single_line = false
+		end
+	end
 end
 
 script.on_event(defines.events.on_gui_opened, function(event)
@@ -162,6 +187,11 @@ script.on_event(defines.events.on_gui_opened, function(event)
 
 	local data = storage.power_meters[pole_unit_number]
 	if not data or not (data.pole and data.pole.valid) then return end
+
+	-- Force a fresh (non-throttled) update so the GUI - including the debug
+	-- line below - reflects the current instant rather than a value that
+	-- could be up to CAPACITY_SCAN_INTERVAL_TICKS old.
+	power_meter_force_full_update(pole_unit_number)
 
 	local player = game.get_player(event.player_index)
 	player.opened = nil
