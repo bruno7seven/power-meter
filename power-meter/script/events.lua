@@ -241,10 +241,10 @@ local function find_merged_sub_network_ids(surface, starting_id)
 		for _, sw in pairs(switches) do
 			if sw.valid then
 				local ok1, left = pcall(function()
-					return sw.get_wire_connector(defines.wire_connector_id.power_switch_left, false)
+					return sw.get_wire_connector(defines.wire_connector_id.power_switch_left_copper, false)
 				end)
 				local ok2, right = pcall(function()
-					return sw.get_wire_connector(defines.wire_connector_id.power_switch_right, false)
+					return sw.get_wire_connector(defines.wire_connector_id.power_switch_right_copper, false)
 				end)
 				local left_id = ok1 and left and left.network_id
 				local right_id = ok2 and right and right.network_id
