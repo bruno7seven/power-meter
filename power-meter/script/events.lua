@@ -191,21 +191,6 @@ local function get_scan_radius()
 	return (setting and setting.value) or 500
 end
 
--- Scans the electric network around the pole for generators, solar panels,
--- burner generators, and accumulators, summing each one's rated maximum
--- output to estimate the network's maximum possible power production. This
--- is a theoretical ceiling (e.g. solar panels are counted at their full-sun
--- rating regardless of time of day) rather than a live, weather/time-aware
--- figure - see README for details and caveats.
---
--- The search is bounded to a square area around the pole (radius set by the
--- "power-meter-capacity-scan-radius" setting) rather than the whole surface.
--- Without that bound, this would scan every matching entity on the entire
--- explored map - including ones on completely unrelated networks - which on
--- a large base can mean tens of thousands of entities re-scanned every
--- interval for a single meter. A very spread-out network (poles chained
--- further apart than the radius) may be undercounted; increase the setting
--- if that happens.
 -- Factorio distinguishes an "electric sub-network" (one continuous run of
 -- copper wire) from the broader "electric network" (multiple sub-networks
 -- stitched together by power switches). LuaEntity::electric_network_id only
@@ -213,8 +198,12 @@ end
 -- current production) aggregate across the whole merged network. So on any
 -- base using power switches, comparing electric_network_id alone misses
 -- generators sitting in a different, switch-connected sub-network. This
--- walks power switches within the scan area to find every sub-network ID
--- that's actually merged into the same electric network as the pole.
+-- walks power switches to find every sub-network ID actually merged into
+-- the same electric network as the pole - but only through switches that
+-- are currently ON: an open switch still reports a valid (distinct) network
+-- ID on each side even though no power is flowing through it, so merging
+-- unconditionally would incorrectly pull in disconnected sub-networks (e.g.
+-- generators intentionally switched off).
 local function find_merged_sub_network_ids(surface, starting_id)
 	local known = { [starting_id] = true }
 	local dbg = { switches_found = 0, switches_readable = 0, switches_merged = 0, first_switch_info = nil }
@@ -239,7 +228,7 @@ local function find_merged_sub_network_ids(surface, starting_id)
 	for _ = 1, 10 do
 		local added_any = false
 		for _, sw in pairs(switches) do
-			if sw.valid then
+			if sw.valid and sw.power_switch_state then
 				local ok1, left = pcall(function()
 					return sw.get_wire_connector(defines.wire_connector_id.power_switch_left_copper, false)
 				end)
@@ -276,25 +265,67 @@ local function find_merged_sub_network_ids(surface, starting_id)
 	return known, dbg
 end
 
--- Scans the electric network around the pole for generators, solar panels,
--- burner generators, and accumulators, summing each one's rated maximum
--- output to estimate the network's maximum possible power production. This
--- is a theoretical ceiling (e.g. solar panels are counted at their full-sun
--- rating regardless of time of day) rather than a live, weather/time-aware
--- figure - see README for details and caveats.
+local function get_scan_batch_size()
+	local setting = settings.global["power-meter-capacity-scan-batch-size"]
+	return (setting and setting.value) or 500
+end
+
+-- Reads one producer entity's maximum rated output, in Joules/tick (see the
+-- x60 conversion where totals are finalized below).
+local function get_producer_watts_per_tick(e)
+	if e.type == "accumulator" then
+		-- An accumulator's charge/discharge rate is a genuine, finite flow
+		-- limit. Deliberately called with no quality argument (defaults to
+		-- normal) - passing e.quality explicitly has been unreliable
+		-- (Invalid QualityID errors reported against this same API in
+		-- 2.0), and since the whole call is behind one pcall, a bad
+		-- argument here would silently zero out every producer.
+		local esp = e.prototype.electric_energy_source_prototype
+		if not esp then return nil end
+		return esp.get_output_flow_limit()
+	else
+		-- Solar panels, generators, and burner generators are NOT
+		-- meaningfully flow-capped by their energy source -
+		-- get_output_flow_limit() was found to return an effectively
+		-- unlimited sentinel (~1.8e308) for solar panels too, not just
+		-- generators. get_max_energy_production (falling back to the
+		-- older, generator-specific get_max_power_output) is the correct
+		-- rating for all three. The two attempts are pcall'd independently
+		-- so a hard error in the first doesn't prevent trying the second.
+		local ok1, prod = pcall(function() return e.prototype.get_max_energy_production() end)
+		if ok1 and prod and prod > 0 then return prod end
+		local ok2, output = pcall(function() return e.prototype.get_max_power_output() end)
+		if ok2 then return output end
+		return nil
+	end
+end
+
+-- Begins a new maximum-production scan for this Power Meter. The expensive
+-- part - reading a rating off every matching producer entity - is NOT done
+-- here; it's spread across subsequent ticks by step_capacity_scan() below,
+-- processing a bounded batch each tick (size set by the
+-- "power-meter-capacity-scan-batch-size" setting) rather than doing
+-- potentially tens of thousands of entities in a single tick. Finding the
+-- candidate entities themselves is a single, fast, engine-side spatial
+-- query and isn't chunked.
 --
--- The search is bounded to a square area around the pole (radius set by the
--- "power-meter-capacity-scan-radius" setting) rather than the whole surface.
--- Without that bound, this would scan every matching entity on the entire
--- explored map - including ones on completely unrelated networks - which on
--- a large base can mean tens of thousands of entities re-scanned every
--- interval for a single meter. A very spread-out network (poles chained, or
--- linked via power switches, further apart than the radius) may be
--- undercounted; increase the setting if that happens.
-local function compute_capacity_watts(pole)
+-- The producer search is bounded to a square area around the pole (radius
+-- set by "power-meter-capacity-scan-radius") rather than the whole surface
+-- by default. Without that bound, this would scan every matching entity on
+-- the entire explored map - including ones on completely unrelated
+-- networks - which on a large base can mean tens of thousands of entities
+-- re-scanned every interval for a single meter. A very spread-out network
+-- may be undercounted at the default radius; increase the setting (0 = no
+-- limit) if that happens.
+local function start_capacity_scan(pole, data)
 	local network_id = pole.electric_network_id
 	local debug = { network_id = network_id, in_range = 0, on_network = 0, contributed = 0, errored = 0 }
-	if not network_id then return 0, debug end
+	if not network_id then
+		data.cached_capacity_watts = 0
+		data.capacity_debug = debug
+		data.last_capacity_scan_tick = game.tick
+		return
+	end
 
 	local radius = get_scan_radius()
 	local pos = pole.position
@@ -311,64 +342,61 @@ local function compute_capacity_watts(pole)
 	for _ in pairs(network_ids) do debug.sub_networks = debug.sub_networks + 1 end
 	debug.switch_debug = switch_debug
 
-	local total = 0
-	local entities = pole.surface.find_entities_filtered(producer_filter)
+	local ok, entities = pcall(function() return pole.surface.find_entities_filtered(producer_filter) end)
+	if not ok then entities = {} end
 	debug.in_range = #entities
-	for _, e in pairs(entities) do
-		if e.valid and network_ids[e.electric_network_id] then
-			debug.on_network = debug.on_network + 1
-			local ok, watts = pcall(function()
-				if e.type == "accumulator" then
-					-- An accumulator's charge/discharge rate is a genuine,
-					-- finite flow limit. Deliberately called with no
-					-- quality argument (defaults to normal) - passing
-					-- e.quality explicitly has been unreliable (Invalid
-					-- QualityID errors reported against this same API in
-					-- 2.0), and since the whole call is behind one pcall, a
-					-- bad argument here would silently zero out every
-					-- producer.
-					local esp = e.prototype.electric_energy_source_prototype
-					if not esp then return nil end
-					return esp.get_output_flow_limit()
-				else
-					-- Solar panels, generators, and burner generators are
-					-- NOT meaningfully flow-capped by their energy source -
-					-- get_output_flow_limit() was found to return an
-					-- effectively unlimited sentinel (~1.8e308) for solar
-					-- panels too, not just generators. get_max_energy_
-					-- production (falling back to the older, generator-
-					-- specific get_max_power_output) is the correct rating
-					-- for all three. The two attempts are pcall'd
-					-- independently so a hard error in the first doesn't
-					-- prevent trying the second.
-					local ok1, prod = pcall(function() return e.prototype.get_max_energy_production() end)
-					if ok1 and prod and prod > 0 then return prod end
-					local ok2, output = pcall(function() return e.prototype.get_max_power_output() end)
-					if ok2 then return output end
-					return nil
-				end
-			end)
+
+	data.capacity_scan = {
+		entities = entities,
+		network_ids = network_ids,
+		index = 1,
+		total = 0,
+		debug = debug,
+	}
+end
+
+-- Processes up to one batch's worth of the in-progress scan started by
+-- start_capacity_scan(). Safe to call every tick - it's a cheap no-op when
+-- there's nothing in progress.
+local function step_capacity_scan(data)
+	local scan = data.capacity_scan
+	if not scan then return end
+
+	local entities = scan.entities
+	local batch_size = get_scan_batch_size()
+	local last_index = math.min(scan.index + batch_size - 1, #entities)
+
+	for i = scan.index, last_index do
+		local e = entities[i]
+		if e.valid and scan.network_ids[e.electric_network_id] then
+			scan.debug.on_network = scan.debug.on_network + 1
+			local ok, watts = pcall(get_producer_watts_per_tick, e)
 			if ok and watts and watts > 0 and watts <= MAX_SANE_PRODUCER_WATTS then
-				total = total + watts
-				debug.contributed = debug.contributed + 1
+				scan.total = scan.total + watts
+				scan.debug.contributed = scan.debug.contributed + 1
 			else
-				debug.errored = debug.errored + 1
-				if debug.first_error == nil then
-					debug.first_error = string.format(
-						"%s: ok=%s watts=%s",
-						e.name, tostring(ok), tostring(watts)
+				scan.debug.errored = scan.debug.errored + 1
+				if scan.debug.first_error == nil then
+					scan.debug.first_error = string.format(
+						"%s: ok=%s watts=%s", e.name, tostring(ok), tostring(watts)
 					)
 				end
 			end
 		end
 	end
-	-- Like get_flow_count() (used for current production), these per-entity
-	-- rating methods return Joules per TICK, not Watts - confirmed by the
-	-- debug output: 34 solar panels rated ~2 MW combined were "contributing"
-	-- successfully but the total still rounded down to 0 MW, consistent
-	-- with the raw values being ~60x too small. Scale to Watts here, once,
-	-- after summing (equivalent to scaling each contribution individually).
-	return total * 60, debug
+	scan.index = last_index + 1
+
+	if scan.index > #entities then
+		-- Finished. Like get_flow_count() (used for current production),
+		-- these per-entity rating methods return Joules per TICK, not
+		-- Watts - confirmed by earlier testing where entities were
+		-- "contributing" successfully but the total still rounded down to
+		-- 0 MW, consistent with the raw values being ~60x too small.
+		data.cached_capacity_watts = scan.total * 60
+		data.capacity_debug = scan.debug
+		data.last_capacity_scan_tick = game.tick
+		data.capacity_scan = nil
+	end
 end
 
 -- ── Writing the output combinator's signals ──────────────────────────────────
@@ -446,14 +474,16 @@ local function update_power_meter(unit_number, data)
 	if connected then
 		production_mw = math.floor(compute_production_watts(pole) / 1000000 + 0.5)
 
-		-- The capacity scan walks every generator/solar-panel/etc. on the
-		-- whole surface, which is far more expensive than reading flow
-		-- statistics. It's decoupled from the P-signal update cadence and
-		-- only re-runs every CAPACITY_SCAN_INTERVAL_TICKS (10s by default),
-		-- reusing the cached value in between.
-		if game.tick - data.last_capacity_scan_tick >= CAPACITY_SCAN_INTERVAL_TICKS then
-			data.cached_capacity_watts, data.capacity_debug = compute_capacity_watts(pole)
-			data.last_capacity_scan_tick = game.tick
+		-- The capacity scan walks every generator/solar-panel/etc. in range,
+		-- which is far more expensive than reading flow statistics. It's
+		-- decoupled from the P-signal update cadence (only kicked off every
+		-- CAPACITY_SCAN_INTERVAL_TICKS) and, once started, its actual
+		-- per-entity work is spread across many subsequent ticks by
+		-- step_capacity_scan() rather than done all at once - see the
+		-- on_tick handler below. capacity_mw always reflects the last
+		-- *completed* scan; a scan in progress doesn't block P updates.
+		if not data.capacity_scan and game.tick - data.last_capacity_scan_tick >= CAPACITY_SCAN_INTERVAL_TICKS then
+			start_capacity_scan(pole, data)
 		end
 		capacity_mw = math.floor(data.cached_capacity_watts / 1000000 + 0.5)
 	end
@@ -485,6 +515,23 @@ local function register_tick_handler()
 		end
 	end)
 end
+
+-- Drives any in-progress capacity scans (see start_capacity_scan /
+-- step_capacity_scan above), a bounded batch per meter per tick. This is
+-- how scan work gets spread out instead of happening all at once: a scan
+-- started in update_power_meter() above doesn't finish there, it just
+-- kicks off, and this handler chips away at it over the following ticks.
+-- Cheap no-op for any meter with nothing in progress. Registered directly
+-- (rather than through power_meter_register_tick_handler) since on_tick is
+-- an ordinary event key, not subject to the one-handler-per-mod
+-- restriction that on_init/on_load/on_nth_tick have.
+script.on_event(defines.events.on_tick, function()
+	for _, data in pairs(storage.power_meters) do
+		if data.capacity_scan then
+			step_capacity_scan(data)
+		end
+	end
+end)
 
 script.on_event(defines.events.on_runtime_mod_setting_changed, function(event)
 	if event.setting == "power-meter-update-interval-ticks" then

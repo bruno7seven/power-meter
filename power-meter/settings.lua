@@ -24,4 +24,13 @@ data:extend({
 		maximum_value = 50000,
 		order = "c",
 	},
+	{
+		type = "int-setting",
+		name = "power-meter-capacity-scan-batch-size",
+		setting_type = "runtime-global",
+		default_value = 500,
+		minimum_value = 10,
+		maximum_value = 20000,
+		order = "d",
+	},
 })

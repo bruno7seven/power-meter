@@ -31,7 +31,7 @@ Under the hood, a Power Meter is actually two paired entities occupying the same
 
 - Solar panels are counted at their full, full-sun rating regardless of the time of day or pollution - it's a theoretical ceiling, not a live "what the sun is giving you right now" number.
 - It reflects installed capacity, not fuel availability - a coal-starved power plant still counts its steam engines/turbines at full rated output.
-- Current production (signal-P) is refreshed on the **Update interval (ticks)** mod setting, default once per second (60 ticks). The capacity scan is more expensive (it walks every generator/solar panel/etc. on the surface), so it's decoupled from that setting and only re-runs once every 10 seconds, reusing a cached value in between.
+- Current production (signal-P) is refreshed on the **Update interval (ticks)** mod setting, default once per second (60 ticks). The capacity scan is more expensive (it walks every generator/solar panel/etc. on the network), so it's decoupled from that setting, only kicks off once every 10 seconds, and its actual per-entity work is spread across many following ticks (batch size controlled by the **Maximum production scan batch size** setting) rather than done all at once - the Power Meter GUI shows "(scan in progress, updating...)" next to Maximum production while this is happening, and reuses the last completed value in the meantime.
 
 ## Known limitations / things worth testing
 

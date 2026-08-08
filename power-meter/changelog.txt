@@ -1,4 +1,27 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.1.14
+Date: 06. 08. 2026
+  Bugfixes:
+    - Fixed maximum production being overcounted on networks using power switches (e.g. 24026
+      producers counted against a real 18601 turbines, M reading ~109281 MW against a real
+      ~108000 MW). The switch-merge logic was merging both sides of a power switch regardless
+      of whether the switch was actually closed - an open switch still reports a valid,
+      distinct network ID on each side even though no power flows through it, so
+      intentionally-disconnected sub-networks (e.g. plants switched off) were being pulled in
+      anyway. Merging now only happens through switches that are currently on
+      (LuaEntity::power_switch_state).
+  Changes:
+    - The maximum-production scan is now spread across many ticks instead of doing all of its
+      work in one. Finding candidate entities is still a single, fast, engine-side spatial
+      query, but reading each one's rating (the actual expensive part at tens of thousands of
+      entities) now happens in bounded batches - one batch per tick - via a new background
+      step that runs every tick but is a cheap no-op when no scan is in progress. Batch size
+      is controlled by the new "power-meter-capacity-scan-batch-size" setting (default 500
+      entities/tick). Maximum production continues showing the last fully-completed value
+      while a scan is in progress, and the Power Meter GUI now shows "(scan in progress,
+      updating...)" next to it so that's not mistaken for a stuck/wrong reading. Current
+      production (signal-P) is unaffected and continues updating every interval as before.
+---------------------------------------------------------------------------------------------------
 Version: 0.1.12
 Date: 06. 08. 2026
   Bugfixes:

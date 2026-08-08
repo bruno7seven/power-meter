@@ -93,10 +93,14 @@ local function build_gui(player, pole, data)
 	})
 	local cap_row = readings.add({ type = "flow", direction = "horizontal" })
 	cap_row.add({ type = "label", caption = "Maximum production:" }).style.minimal_width = 160
+	local cap_caption = format_mw(data.last_capacity_mw)
+	if data.capacity_scan then
+		cap_caption = cap_caption .. "  (scan in progress, updating...)"
+	end
 	cap_row.add({
 		type = "label",
 		name = "max_production_value",
-		caption = format_mw(data.last_capacity_mw),
+		caption = cap_caption,
 	})
 
 	content.add({ type = "line" })
