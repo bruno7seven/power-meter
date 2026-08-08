@@ -452,9 +452,10 @@ end
 
 -- ── Per-interval update ───────────────────────────────────────────────────────
 
--- How often the (expensive, whole-surface) capacity scan is allowed to
--- re-run, independent of the P-signal update interval setting.
-local CAPACITY_SCAN_INTERVAL_TICKS = 600
+local function get_capacity_scan_interval()
+	local setting = settings.global["power-meter-capacity-scan-interval-ticks"]
+	return (setting and setting.value) or 600
+end
 
 local function update_power_meter(unit_number, data)
 	local pole = data.pole
@@ -474,17 +475,12 @@ local function update_power_meter(unit_number, data)
 	if connected then
 		production_mw = math.floor(compute_production_watts(pole) / 1000000 + 0.5)
 
-		-- The capacity scan walks every generator/solar-panel/etc. in range,
-		-- which is far more expensive than reading flow statistics. It's
-		-- decoupled from the P-signal update cadence (only kicked off every
-		-- CAPACITY_SCAN_INTERVAL_TICKS) and, once started, its actual
-		-- per-entity work is spread across many subsequent ticks by
-		-- step_capacity_scan() rather than done all at once - see the
-		-- on_tick handler below. capacity_mw always reflects the last
-		-- *completed* scan; a scan in progress doesn't block P updates.
-		if not data.capacity_scan and game.tick - data.last_capacity_scan_tick >= CAPACITY_SCAN_INTERVAL_TICKS then
-			start_capacity_scan(pole, data)
-		end
+		-- Whether/when to (re)run the capacity scan is decided independently
+		-- by the on_tick handler below (governed by its own
+		-- "power-meter-capacity-scan-interval-ticks" setting), not here.
+		-- capacity_mw always reflects the last *completed* scan; a scan in
+		-- progress doesn't block P updates, which continue on this
+		-- (separately configurable) interval regardless.
 		capacity_mw = math.floor(data.cached_capacity_watts / 1000000 + 0.5)
 	end
 
@@ -525,10 +521,20 @@ end
 -- (rather than through power_meter_register_tick_handler) since on_tick is
 -- an ordinary event key, not subject to the one-handler-per-mod
 -- restriction that on_init/on_load/on_nth_tick have.
+-- Owns both starting new capacity scans (on its own
+-- "power-meter-capacity-scan-interval-ticks" cadence, independent of the
+-- P-signal "power-meter-update-interval-ticks" setting) and stepping any
+-- scan already in progress (a bounded batch per meter per tick - see
+-- start_capacity_scan/step_capacity_scan above). Cheap no-op for any meter
+-- that's neither due for a new scan nor mid-scan.
 script.on_event(defines.events.on_tick, function()
+	local scan_interval = get_capacity_scan_interval()
 	for _, data in pairs(storage.power_meters) do
 		if data.capacity_scan then
 			step_capacity_scan(data)
+		elseif data.pole and data.pole.valid and data.pole.electric_network_id
+			and game.tick - data.last_capacity_scan_tick >= scan_interval then
+			start_capacity_scan(data.pole, data)
 		end
 	end
 end)

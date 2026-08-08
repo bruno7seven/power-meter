@@ -1,4 +1,25 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.1.15
+Date: 06. 08. 2026
+  Changes:
+    - Added the "power-meter-capacity-scan-interval-ticks" setting (default 600 = 10s),
+      exposing what was previously a hardcoded constant. Deciding when to start a fresh
+      maximum-production scan is now handled entirely by its own per-tick check, fully
+      decoupled from the "power-meter-update-interval-ticks" setting (which now only affects
+      how often current production/signal-P is recomputed and written). Previously the two
+      were tangled together in a way that made "should I lower the batch size or raise the
+      update interval to reduce load" impossible to answer cleanly. Now there are three
+      independent knobs with distinct effects:
+        - Update interval: how often signal-P is refreshed (cheap; a flow-statistics read).
+        - Scan interval: how often a full signal-M rescan happens at all - the main lever for
+          TOTAL background work over time.
+        - Scan batch size: how smoothly a single rescan's work is spread across ticks once
+          started - the main lever for PEAK per-tick load/UPS spikes, independent of how often
+          rescans happen.
+      Lowering scan batch size and raising scan interval both reduce load, but in different
+      ways, and can be tuned independently to fit either a "smoother but less frequent" or
+      "occasional bigger hit" profile.
+---------------------------------------------------------------------------------------------------
 Version: 0.1.14
 Date: 06. 08. 2026
   Bugfixes:

@@ -17,12 +17,21 @@ data:extend({
 	},
 	{
 		type = "int-setting",
+		name = "power-meter-capacity-scan-interval-ticks",
+		setting_type = "runtime-global",
+		default_value = 600,
+		minimum_value = 60,
+		maximum_value = 216000,
+		order = "c",
+	},
+	{
+		type = "int-setting",
 		name = "power-meter-capacity-scan-radius",
 		setting_type = "runtime-global",
 		default_value = 500,
 		minimum_value = 0,
 		maximum_value = 50000,
-		order = "c",
+		order = "d",
 	},
 	{
 		type = "int-setting",
@@ -31,6 +40,6 @@ data:extend({
 		default_value = 500,
 		minimum_value = 10,
 		maximum_value = 20000,
-		order = "d",
+		order = "e",
 	},
 })
