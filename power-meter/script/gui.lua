@@ -92,7 +92,7 @@ local function build_gui(player, pole, data)
 		caption = format_mw(data.last_production_mw),
 	})
 	local cap_row = readings.add({ type = "flow", direction = "horizontal" })
-	cap_row.add({ type = "label", caption = "Maximum production:" }).style.minimal_width = 160
+	cap_row.add({ type = "label", caption = "Maximum capacity:" }).style.minimal_width = 160
 	local cap_caption = format_mw(data.last_capacity_mw)
 	if data.capacity_scan then
 		cap_caption = cap_caption .. "  (scan in progress, updating...)"
@@ -152,7 +152,7 @@ local function build_gui(player, pole, data)
 
 	local m_row = content.add({ type = "flow", name = "m_row", direction = "horizontal" })
 	m_row.style.vertical_align = "center"
-	m_row.add({ type = "label", caption = "Maximum production signal:" }).style.minimal_width = 190
+	m_row.add({ type = "label", caption = "Maximum capacity signal:" }).style.minimal_width = 190
 	m_row.add({
 		type = "choose-elem-button",
 		name = "power-meter-signal-m",
@@ -170,7 +170,8 @@ local function build_gui(player, pole, data)
 	-- Temporary diagnostics for the maximum-production scan, to help track
 	-- down why it may be reading 0 on some networks. Safe to remove once
 	-- that's confirmed working reliably.
-	local dbg = data.capacity_debug
+	-- Uncomment the assignment below to re-enable debug output
+	local dbg = nil --data.capacity_debug
 	if dbg then
 		content.add({ type = "line" })
 		local dbg_text
